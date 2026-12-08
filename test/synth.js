@@ -2510,6 +2510,21 @@ test('whisper speech synth tests', async(t) => {
     });
     t.ok(!opts.servedFromCache, `successfully synthesized whisper audio to ${opts.filePath}`);
 
+    opts = await synthAudio(stats, {
+      vendor: 'whisper',
+      credentials: {
+        api_key: process.env.OPENAI_API_KEY,
+        model_id: 'gpt-realtime-2.1-mini',
+        speed: 2
+      },
+      language: 'en-US',
+      voice: 'marin',
+      text,
+      renderForCaching: true
+    });
+    t.ok(!opts.servedFromCache && opts.filePath.endsWith('.r24'),
+      `successfully synthesized whisper realtime audio to ${opts.filePath}`);
+
   } catch (err) {
     console.error(JSON.stringify(err));
     t.end(err);
