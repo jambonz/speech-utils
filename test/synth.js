@@ -266,6 +266,69 @@ test('Google Gemini TTS synth tests', async(t) => {
   client.quit();
 });
 
+test('Google Gemini 3.8 TTS (Vertex) synth tests', async(t) => {
+  const fn = require('..');
+  const {synthAudio, client} = fn(opts, logger);
+
+  for (const renderForCaching of [true, false]) {
+    for (const location of ['attacker.example/x?', 'x@attacker.example/', 'us,model_name=x']) {
+      try {
+        await synthAudio(stats, {
+          vendor: 'google', credentials: {credentials: {project_id: 'p'}}, language: 'en-US', voice: 'Kore',
+          text: 'hi', model: 'gemini-3.8-flash-tts', options: {location}, renderForCaching, disableTtsCache: true,
+        });
+        t.fail(`location ${location} accepted`);
+      } catch (err) {
+        t.ok(/invalid location/.test(err.message),
+          `location ${location} rejected (renderForCaching=${renderForCaching})`);
+      }
+    }
+  }
+
+  if (!process.env.GCP_FILE && !process.env.GCP_JSON_KEY) {
+    t.pass('skipping Google Gemini Vertex TTS synth tests since neither GCP_FILE nor GCP_JSON_KEY provided');
+    return t.end();
+  }
+  const creds = JSON.parse(process.env.GCP_JSON_KEY || fs.readFileSync(process.env.GCP_FILE));
+  const base = {
+    vendor: 'google',
+    credentials: {credentials: creds},
+    language: 'en-US',
+    voice: 'Kore',
+    text: 'Hello, this is a test of Gemini three point eight text to speech.',
+    renderForCaching: true,
+    disableTtsCache: true,
+  };
+  try {
+    for (const [model, location] of [['gemini-3.8-flash-tts', undefined], ['gemini-3.8-flash-lite-tts', 'us']]) {
+      const result = await synthAudio(stats, {
+        ...base, model, instructions: 'Speak in a friendly tone.',
+        ...(location && {options: {location}}),
+      });
+      t.ok(result.filePath.endsWith('.wav'), `${model} (${location || 'global'}) synthesized ${result.filePath}`);
+      const wav = fs.readFileSync(result.filePath);
+      t.ok(wav.toString('ascii', 0, 4) === 'RIFF' && wav.readUInt32LE(24) === 24000 && wav.length > 20000,
+        `${model} returned a 24 kHz wav of ${wav.length} bytes`);
+    }
+    try {
+      await synthAudio(stats, {...base, model: 'gemini-3.8-no-such-tts'});
+      t.fail('invalid vertex model should fail');
+    } catch (err) {
+      t.ok(/google vertex 404/.test(err.message), `invalid vertex model rejected: ${err.message}`);
+    }
+    const streaming = await synthAudio(stats, {
+      ...base, model: 'gemini-3.8-flash-tts', renderForCaching: false, options: {location: 'us'},
+    });
+    t.ok(/api_mode=gemini,model_name=gemini-3.8-flash-tts,location=us/.test(streaming.filePath),
+      'streaming say params carry model and location');
+    t.end();
+  } catch (err) {
+    console.error(err);
+    t.end(err);
+  }
+  client.quit();
+});
+
 test('Google TTS streaming tests (!JAMBONES_DISABLE_TTS_STREAMING)', async(t) => {
   // Ensure streaming is enabled (default behavior)
   delete process.env.JAMBONES_DISABLE_TTS_STREAMING;
