@@ -2184,7 +2184,7 @@ test('assemblyai speech synth tests', async(t) => {
         api_key: process.env.ASSEMBLYAI_API_KEY
       },
       language: 'english',
-      voice: 'aai-jane',
+      voice: 'aai-kyla',
       text,
       renderForCaching: true
     });
