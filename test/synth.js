@@ -1819,6 +1819,86 @@ test('kokoro speech synth tests', async(t) => {
   client.quit();
 });
 
+test('phonon REST request, error and say url', async(t) => {
+  const fn = require('..');
+  const {synthAudio, client} = fn(opts, logger);
+  const http = require('http');
+  let seen;
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (d) => raw += d);
+    req.on('end', () => {
+      seen = {url: req.url, auth: req.headers.authorization, body: JSON.parse(raw)};
+      if (seen.body.voice === 'nobody') {
+        res.writeHead(400, {'Content-Type': 'application/json'});
+        return res.end(JSON.stringify({error: {code: null, message: 'unknown voice \'nobody\'',
+          param: 'voice', type: 'invalid_request_error'}}));
+      }
+      res.writeHead(200, {'Content-Type': 'audio/pcm'});
+      res.end(Buffer.alloc(480));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = server.address().port;
+    const r = await synthAudio(stats, {
+      vendor: 'phonon', credentials: {api_uri: `HTTP://127.0.0.1:${port}/v1/`}, language: 'en-US',
+      voice: 'Harper', text: 'phonon rest ' + Date.now(), renderForCaching: true, disableTtsCache: true
+    });
+    t.equal(seen.url, '/v1/audio/speech', 'speech endpoint, /v1 base_url stripped');
+    t.equal(seen.auth, undefined, 'no auth without api_key');
+    t.deepEqual(Object.keys(seen.body).sort(), ['input', 'response_format', 'voice'], 'no model or language');
+    t.equal(seen.body.response_format, 'pcm', 'raw pcm');
+    t.ok(r.filePath.endsWith('.r24'), 'headerless 24k cache file');
+
+    await synthAudio(stats, {
+      vendor: 'phonon', credentials: {api_uri: `http://127.0.0.1:${port}`, api_key: 'K'}, language: 'en-US',
+      voice: 'Harper', text: 'phonon auth ' + Date.now(), renderForCaching: true, disableTtsCache: true
+    });
+    t.equal(seen.auth, 'Bearer K', 'bearer auth when api_key is set');
+
+    const inputs = [];
+    server.on('request', (req) => {
+      let raw = '';
+      req.on('data', (d) => raw += d);
+      req.on('end', () => inputs.push(JSON.parse(raw).input));
+    });
+    const long = ('Hé said the table is ready. ').repeat(200) + 'Done ' + Date.now();
+    const big = await synthAudio(stats, {
+      vendor: 'phonon', credentials: {api_uri: `http://127.0.0.1:${port}`}, language: 'en-US',
+      voice: 'Harper', text: long, renderForCaching: true, disableTtsCache: true
+    });
+    t.equal(inputs.length, 2, 'text over 4096 chars is sent in two requests');
+    t.ok(inputs.every((i) => [...i].length <= 4096), 'each request within the limit');
+    t.equal(inputs.join(''), long, 'no text lost at the cut');
+    t.ok(inputs[0].endsWith('.'), 'cut at a sentence end');
+    t.equal(require('fs').statSync(big.filePath).size, 960, 'audio of both requests concatenated');
+
+    try {
+      await synthAudio(stats, {
+        vendor: 'phonon', credentials: {api_uri: `http://127.0.0.1:${port}`}, language: 'en-US',
+        voice: 'nobody', text: 'phonon bad voice ' + Date.now(), renderForCaching: true, disableTtsCache: true
+      });
+      t.fail('unknown voice should throw');
+    } catch (err) {
+      t.equal(err.message, 'unknown voice \'nobody\'', 'OpenAI-shaped error message surfaced');
+    }
+
+    const say = await synthAudio(stats, {
+      vendor: 'phonon', credentials: {api_uri: 'http://phonon:8880'}, language: 'en-US', voice: 'Harper',
+      text: 'phonon say ' + Date.now(), disableTtsCache: true
+    });
+    t.ok(say.filePath.includes(',vendor=phonon,voice=Harper,write_cache_file=0,api_uri=http://phonon:8880}'),
+      'say url without model or api_key');
+    t.end();
+  } catch (err) {
+    t.end(err);
+  } finally {
+    server.close();
+    client.quit();
+  }
+});
+
 test('vakyam speech synth tests', async(t) => {
   const fn = require('..');
   const {synthAudio, client} = fn(opts, logger);
