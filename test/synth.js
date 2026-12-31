@@ -1090,6 +1090,35 @@ test('Elevenlabs speech synth tests', async(t) => {
   client.quit();
 });
 
+test('Elevenlabs: say string carries the language code', async(t) => {
+  delete process.env.JAMBONES_DISABLE_TTS_STREAMING;
+  delete require.cache[require.resolve('../lib/config')];
+  delete require.cache[require.resolve('../lib/synth-audio')];
+  delete require.cache[require.resolve('..')];
+  const fn = require('..');
+  const {synthAudio, client} = fn(opts, logger);
+  const say = async(credentials, options) => (await synthAudio(stats, {
+    vendor: 'elevenlabs', credentials: {api_key: 'k', model_id: 'eleven_v4_turbo', ...credentials},
+    options, language: 'ca-ES', voice: 'v1', text: 'bon dia', disableTtsCache: true
+  })).filePath;
+  try {
+    t.ok((await say({language_code: 'ca'})).includes(',language_code=ca}'), 'code resolved by the caller is sent');
+    t.ok(!(await say({})).includes('language_code'), 'nothing is sent without a code');
+    t.ok((await say({language_code: 'ca'}, {language_code: 'es-ES'})).includes(',language_code=ca}'),
+      'code resolved by the caller wins over the raw option');
+    t.ok((await say({}, {language_code: 'es'})).includes(',language_code=es}'), 'options.language_code is sent');
+    t.ok((await say({}, {language_code: 'pt-BR'})).includes(',language_code=pt}'), 'a region is dropped');
+    t.ok(!(await say({}, {language_code: 'english'})).includes('language_code'), 'a word is not a code');
+    t.ok(!(await say({}, {language_code: 'es,api_uri=evil.example'})).includes('evil'),
+      'a value that is not a code is dropped');
+    t.ok((await say({options: JSON.stringify({language_code: 'pt'})})).includes(',language_code=pt}'),
+      'credential options are honoured');
+  } catch (err) {
+    t.end(err);
+  }
+  client.quit();
+});
+
 test('Viadialog: login token is cached and used for say and render', async(t) => {
   const http = require('http');
   delete process.env.JAMBONES_DISABLE_TTS_STREAMING;
